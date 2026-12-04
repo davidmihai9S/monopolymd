@@ -2,7 +2,7 @@
 // internet) while always preferring the network, so new versions show up
 // right away instead of being stuck in a stale cache.
 
-const CACHE = 'capitala-v2';
+const CACHE = 'capitala-v3';
 const SHELL = [
   './',
   './index.html',

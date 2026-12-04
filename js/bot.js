@@ -8,6 +8,7 @@ import {
   tradeProblem, tradeCashProblem, tradeKey,
 } from './engine.js';
 
+const SELL_SET = 0.8;
 const groupPrice = (g) => GROUPS[g].tiles.reduce((n, i) => n + BOARD[i].price, 0);
 
 /** Biggest single rent the bot could be hit with right now. */
@@ -50,6 +51,30 @@ function blocks(s, seat, tile) {
   return o >= 0 && o !== seat && others.every((i) => s.tiles[i].owner === o);
 }
 
+/** Share of buyable tiles nobody owns yet (1 at the start, 0 when all are taken). */
+function openness(s) {
+  let open = 0;
+  let all = 0;
+  s.tiles.forEach((st, i) => {
+    if (!BUYABLE.has(BOARD[i].type)) return;
+    all++;
+    if (st.owner < 0) open++;
+  });
+  return open / all;
+}
+
+/** Cash this player could raise by mortgaging tiles outside complete groups. */
+function spareMortgage(s, seat) {
+  let n = 0;
+  s.tiles.forEach((st, i) => {
+    if (st.owner !== seat || st.mortgaged) return;
+    const t = BOARD[i];
+    if (t.type === 'prop' && ownsGroup(s, seat, t.group)) return;
+    n += Math.floor(t.price / 2);
+  });
+  return n;
+}
+
 function wantsToBuy(s, seat, tile) {
   const t = BOARD[tile];
   const p = s.players[seat];
@@ -57,6 +82,9 @@ function wantsToBuy(s, seat, tile) {
   if (after < 0) return false;
   const r = reserve(s, seat);
   if (completes(s, seat, tile)) return true;
+  // Early on, land is cheap and anything can be mortgaged later: grab it.
+  if (openness(s) > 0.5 && after >= Math.min(r, 60)) return true;
+  if (after + spareMortgage(s, seat) * 0.5 >= r && after >= r * 0.5) return true;
   if (after >= r) return true;
   if (blocks(s, seat, tile) && after >= r * 0.4) return true;
   if (t.type === 'station' && after >= r * 0.6) return true;
@@ -109,22 +137,48 @@ function raiseCash(s, seat) {
 
 function buildMove(s, seat) {
   const p = s.players[seat];
+  // Houses pay back fastest up to the third one, so keep less cash in hand
+  // while getting there.
   const r = reserve(s, seat);
   let best = null;
   let bestScore = -1;
+  let wanted = null;
   for (const g of GROUPS) {
     if (!ownsGroup(s, seat, g.id)) continue;
     for (const i of g.tiles) {
       if (buildError(s, seat, i)) continue;
-      if (p.cash - g.house < r + 40) continue;
       const t = BOARD[i];
       const h = s.tiles[i].houses;
+      const keep = h < 3 ? Math.min(r, 150) * 0.5 : r + 40;
       const gain = t.rent[h + 1] - (h === 0 ? t.rent[0] * 2 : t.rent[h]);
-      const score = gain / g.house + (h < 3 ? 1 : 0);
+      const score = gain / g.house + (h < 3 ? 2 : 0);
+      if (p.cash - g.house < keep) {
+        if (h < 3 && (!wanted || score > wanted.score)) wanted = { score, cost: g.house + keep };
+        continue;
+      }
       if (score > bestScore) { bestScore = score; best = i; }
     }
   }
-  return best === null ? null : { type: 'build', tile: best };
+  if (best !== null) return { type: 'build', tile: best };
+  // Short of cash for a house we really want: mortgage dead weight to fund it.
+  if (wanted && p.cash + spareMortgage(s, seat) >= wanted.cost) {
+    const m = s.tiles.map((st, i) => i)
+      .filter((i) => s.tiles[i].owner === seat && !mortgageError(s, seat, i))
+      .filter((i) => BOARD[i].type !== 'prop' || !ownsGroup(s, seat, BOARD[i].group))
+      .sort((a, b) => deadWeight(s, seat, b) - deadWeight(s, seat, a));
+    if (m.length) return { type: 'mortgage', tile: m[0] };
+  }
+  return null;
+}
+
+/** How little a tile does for us: higher = better to mortgage first. */
+function deadWeight(s, seat, i) {
+  const t = BOARD[i];
+  if (t.type === 'utility') return 3;
+  if (t.type === 'station') return 1 - countOwned(s, seat, STATIONS) * 0.2;
+  // A lone property in a group someone else already holds a piece of is worth little.
+  const others = GROUPS[t.group].tiles.filter((j) => j !== i).some((j) => s.tiles[j].owner >= 0 && s.tiles[j].owner !== seat);
+  return (others ? 2.5 : 1.5) - countOwned(s, seat, GROUPS[t.group].tiles) * 0.3;
 }
 
 function unmortgageMove(s, seat) {
@@ -165,8 +219,11 @@ export function tradeGain(s, seat, T) {
   const after = ownersAfter(s, T);
   const mineBefore = new Set(fullGroups(before, seat));
   const theirsBefore = new Set(fullGroups(before, other));
-  for (const g of fullGroups(after, seat)) if (!mineBefore.has(g)) gain += groupPrice(g);
-  for (const g of fullGroups(after, other)) if (!theirsBefore.has(g)) gain -= groupPrice(g) * 0.6;
+  const myNew = fullGroups(after, seat).filter((g) => !mineBefore.has(g));
+  for (const g of myNew) gain += groupPrice(g);
+  // Handing someone a colour set is dangerous; it's only fair if we get one too.
+  const penalty = myNew.length ? 0.6 : SELL_SET;
+  for (const g of fullGroups(after, other)) if (!theirsBefore.has(g)) gain -= groupPrice(g) * penalty;
   for (const g of mineBefore) if (!fullGroups(after, seat).includes(g)) gain -= groupPrice(g) * 2;
   return gain;
 }

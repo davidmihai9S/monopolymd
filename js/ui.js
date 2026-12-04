@@ -326,7 +326,7 @@ export class GameView {
     if (box.dataset.key !== this.gameKey) {
       box.innerHTML = s.players.map((p, i) => `<button class="pl" type="button" data-act="player" data-p="${i}" style="--pc:${esc(p.color)}">
           <span class="pl-tok">${esc(p.token)}</span>
-          <span class="pl-main"><span class="pl-name">${esc(p.name)}</span><span class="pl-cash"></span></span>
+          <span class="pl-main"><span class="pl-name">${esc(p.name)}</span><span class="pl-cash"></span><span class="pl-own" aria-hidden="true"></span></span>
           <span class="pl-flags"></span></button>`).join('');
       box.dataset.key = this.gameKey;
       this.cash = s.players.map((p) => p.cash);
@@ -354,6 +354,9 @@ export class GameView {
       const f = flags.join(' ');
       const fl = el.querySelector('.pl-flags');
       if (fl.innerHTML !== f) fl.innerHTML = f;
+      const own = holdings(s, i);
+      const ow = el.querySelector('.pl-own');
+      if (ow.innerHTML !== own) ow.innerHTML = own;
       const from = this.cash[i] ?? p.cash;
       if (from !== p.cash) {
         this.countTo(el.querySelector('.pl-cash'), from, p.cash);
@@ -1074,4 +1077,23 @@ export function openRules() {
       <ul><li><b>Șansă</b> și <b>Cufărul Comunității</b> aduc deplasări, amenzi și bani.</li></ul>
       <p class="hint">Opțional: potul de la Parcare strânge taxele și amenzile pentru cine oprește acolo.</p></div>`,
   });
+}
+
+/** Tiny chips under a player's cash: one per colour group they hold a piece of
+ *  (solid = whole set), then stations and utilities. */
+function holdings(s, seat) {
+  const mine = (i) => s.tiles[i].owner === seat;
+  const out = [];
+  for (const g of GROUPS) {
+    const n = g.tiles.filter(mine).length;
+    if (!n) continue;
+    const full = n === g.tiles.length;
+    const built = full && g.tiles.some((i) => s.tiles[i].houses > 0);
+    out.push(`<i class="${full ? 'full' : ''}${built ? ' built' : ''}" style="--g:${g.color}">${full ? '' : n}</i>`);
+  }
+  const st = STATIONS.filter(mine).length;
+  if (st) out.push(`<b>🚆${st}</b>`);
+  const ut = UTILITIES.filter(mine).length;
+  if (ut) out.push(`<b>💡${ut}</b>`);
+  return out.join('');
 }

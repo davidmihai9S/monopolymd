@@ -25,6 +25,14 @@ It is a static site with no build step: `index.html`, `css/` and `js/`. Online p
 node tests/sim.mjs 300   # plays 300 random bot games and checks the rules after every move
 ```
 
+To check that a bot change is actually an improvement, play it against the previous version:
+
+```sh
+git show HEAD:js/bot.js > js/bot-old.js
+node tests/arena.mjs js/bot-old.js js/bot.js 400 2   # 2-player games; try 4 too
+rm js/bot-old.js
+```
+
 ## Firebase rules (recommended)
 
 `database.rules.json` limits the database to game rooms and checks the shape of what gets written. Paste it into Firebase console → Realtime Database → Rules, or run `firebase deploy --only database`.
