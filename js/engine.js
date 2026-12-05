@@ -96,7 +96,10 @@ export function createGame(seats, settings = {}, rng = Math.random) {
     round: 1,
     winner: -1,
     endReason: '',
+    hist: [],
+    histStep: 1,
   };
+  record(s);
   log(s, { k: 'start' });
   log(s, { k: 'turn', p: s.turn });
   return s;
@@ -151,7 +154,21 @@ export function normalize(raw) {
   s.again = !!s.again;
   s.phase = s.phase || 'roll';
   s.endReason = s.endReason || '';
+  s.hist = asArray(s.hist).map((row) => asArray(row).map((x) => int(x) || 0));
+  if (typeof s.histStep !== 'number' || s.histStep < 1) s.histStep = 1;
   return s;
+}
+
+/* Net worth of every player, sampled once per round for the results chart.
+   Kept to HIST_MAX samples by dropping every other one when it fills up. */
+const HIST_MAX = 80;
+function record(s) {
+  if (!Array.isArray(s.hist)) { s.hist = []; s.histStep = 1; }
+  s.hist.push(s.players.map((p, i) => netWorth(s, i)));
+  if (s.hist.length > HIST_MAX) {
+    s.hist = s.hist.filter((_, k) => k % 2 === 0 || k === s.hist.length - 1);
+    s.histStep *= 2;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -491,7 +508,10 @@ function nextTurn(s) {
     i = (i + 1) % n;
     if (!s.players[i].out) break;
   }
-  if (i <= prev) s.round++;
+  if (i <= prev) {
+    s.round++;
+    if ((s.round - 1) % s.histStep === 0) record(s);
+  }
   s.turn = i;
   s.phase = 'roll';
   s.doubles = 0;
@@ -505,6 +525,7 @@ function nextTurn(s) {
 }
 
 function endGame(s, winner, why) {
+  record(s);
   s.phase = 'over';
   s.winner = winner;
   s.endReason = why;

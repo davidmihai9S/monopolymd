@@ -355,6 +355,9 @@ a { color: var(--link); }
 .c-act.busy { opacity: 0.6; }
 .c-note { font-size: 0.85em; color: var(--ink-2); }
 .c-note.bad { color: var(--bad); font-weight: 650; }
+.bot-verdict { margin: 4px 0 10px; font-size: 0.9em; color: var(--ink-2); }
+.bot-verdict:empty { display: none; }
+.bot-verdict .good { color: var(--good); font-weight: 650; }
 .c-wait-text { color: var(--ink-2); font-weight: 600; }
 .c-wait { display: flex; justify-content: center; gap: 0.5em; padding: 0.9em; }
 .c-wait i { width: 0.55em; height: 0.55em; border-radius: 50%; background: var(--ink-3); animation: dots 1s infinite ease-in-out; }
@@ -625,3 +628,20 @@ a { color: var(--link); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* Results: wealth chart */
+.wchart { position: relative; margin: 6px 0 12px; }
+.wchart figcaption { font-size: 12px; font-weight: 700; color: var(--ink-2); margin-bottom: 4px; }
+.wchart svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+.wc-grid { stroke: var(--line, rgba(127, 127, 127, 0.25)); stroke-width: 1; }
+.wc-ax { font-size: 9px; fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+.wc-line { fill: none; stroke: var(--pc); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; opacity: 0.85; }
+.wc-line.win { stroke-width: 2.5; opacity: 1; }
+.wc-end circle { fill: var(--pc); stroke: var(--surface); stroke-width: 2; }
+.wc-end text { font-size: 9px; }
+.wc-cross { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 2 2; }
+.wc-hit { fill: transparent; cursor: crosshair; }
+.wc-tip { position: absolute; top: 18px; z-index: 2; display: grid; gap: 2px; min-width: 150px; padding: 6px 8px; border-radius: 8px; background: var(--surface); box-shadow: var(--shadow); font-size: 12px; pointer-events: none; }
+.wc-tip span { display: flex; align-items: center; gap: 5px; }
+.wc-tip i { width: 8px; height: 8px; border-radius: 50%; background: var(--pc); }
+.wc-tip em { margin-left: auto; padding-left: 8px; font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }

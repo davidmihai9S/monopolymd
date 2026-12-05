@@ -114,22 +114,20 @@ function debtMove(s, seat) {
   return raiseCash(s, seat) || { type: 'bankrupt' };
 }
 
-/** One step of selling/mortgaging, cheapest losses first. */
+/** One step of selling/mortgaging, cheapest losses first. Mortgaging costs
+ *  nothing now, while selling a house loses half its price, so mortgage the
+ *  dead weight before touching buildings. */
 function raiseCash(s, seat) {
   const mine = s.tiles.map((st, i) => i).filter((i) => s.tiles[i].owner === seat);
+  const inSet = (i) => BOARD[i].type === 'prop' && ownsGroup(s, seat, BOARD[i].group);
+  const loose = mine.filter((i) => !inSet(i) && !mortgageError(s, seat, i))
+    .sort((a, b) => deadWeight(s, seat, b) - deadWeight(s, seat, a));
+  if (loose.length) return { type: 'mortgage', tile: loose[0] };
   // Sell buildings from the cheapest groups first.
   const sellable = mine.filter((i) => !sellError(s, seat, i)).sort((a, b) => houseCost(a) - houseCost(b));
   if (sellable.length) return { type: 'sell', tile: sellable[0] };
-  // Mortgage: utilities, then lone properties, then stations, then sets.
-  const rank = (i) => {
-    const t = BOARD[i];
-    if (t.type === 'utility') return 0;
-    if (t.type === 'prop' && !ownsGroup(s, seat, t.group)) return 1 + t.price / 1000;
-    if (t.type === 'station') return 2;
-    return 3 + t.price / 1000;
-  };
-  const mortgageable = mine.filter((i) => !mortgageError(s, seat, i)).sort((a, b) => rank(a) - rank(b));
-  if (mortgageable.length) return { type: 'mortgage', tile: mortgageable[0] };
+  const rest = mine.filter((i) => !mortgageError(s, seat, i)).sort((a, b) => BOARD[a].price - BOARD[b].price);
+  if (rest.length) return { type: 'mortgage', tile: rest[0] };
   return null;
 }
 
@@ -226,6 +224,19 @@ export function tradeGain(s, seat, T) {
   for (const g of fullGroups(after, other)) if (!theirsBefore.has(g)) gain -= groupPrice(g) * penalty;
   for (const g of mineBefore) if (!fullGroups(after, seat).includes(g)) gain -= groupPrice(g) * 2;
   return gain;
+}
+
+/**
+ * How a bot sitting in `seat` (T.to) would answer T, for the trade composer.
+ * Returns { ok } or { ok: false, more } where `more` is the extra cash that
+ * would change its mind (null if no amount the proposer has would do).
+ */
+export function tradeVerdict(s, T) {
+  const gain = tradeGain(s, T.to, T);
+  if (gain >= 20) return { ok: true };
+  const more = Math.ceil((20 - gain) / 10) * 10;
+  const room = s.players[T.from].cash - T.give.cash;
+  return { ok: false, more: more <= room ? more : null };
 }
 
 function respondTrade(s, seat, T) {

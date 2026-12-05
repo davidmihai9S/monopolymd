@@ -12,6 +12,7 @@ import {
 import { describe, money, num, esc, who, tileName, sideText } from './text.js';
 import { sfx, buzz, confetti, store, soundOn, setSound } from './fx.js';
 import { Board } from './board.js';
+import { tradeVerdict } from './bot.js';
 import { openSheet, closeSheet, refreshSheet, activeSheet, confirmSheet, toast } from './sheet.js';
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -876,6 +877,15 @@ export class GameView {
       <button type="button" class="icon-btn" data-act="cash" data-side="${side}" data-d="-50" ${value <= 0 ? 'disabled' : ''}>−</button>
       <input type="number" inputmode="numeric" min="0" max="${max}" step="10" value="${value}" data-cash="${side}" aria-label="Bani">
       <button type="button" class="icon-btn" data-act="cash" data-side="${side}" data-d="50" ${value >= max ? 'disabled' : ''}>+</button><small>max ${num(max)}</small></div>`;
+    // Bots answer by a fixed rule, so tell the player up front what it will say.
+    const verdict = (s, T) => {
+      if (!this.ctrl.isAI(T.to)) return '';
+      const v = tradeVerdict(s, T);
+      const name = esc(s.players[T.to].name);
+      if (v.ok) return `<span class="good">🤖 ${name} ar accepta oferta asta.</span>`;
+      if (v.more != null) return `🤖 ${name} ar accepta dacă mai pui <b>${money(v.more)}</b>. <button type="button" class="chip-btn" data-act="addcash" data-v="${v.more}">+${num(v.more)}</button>`;
+      return `🤖 ${name} nu ar accepta. Încearcă să-i oferi și o proprietate.`;
+    };
     const render = () => {
       const s = this.state;
       if (!s.players[st.to] || s.players[st.to].out || s.players[me].out) return null;
@@ -895,6 +905,7 @@ export class GameView {
           ${Q.jailCards.length ? `<label class="check"><input type="checkbox" data-card="get" ${st.getCards ? 'checked' : ''}> 🎫 Cartonaș de ieșire din închisoare</label>` : ''}</section>
         <p class="hint">Proprietățile din grupuri cu clădiri nu pot fi schimbate. Ipotecile rămân pe proprietate.</p>
         ${problem && problem !== 'Oferta e goală.' ? `<p class="c-note bad">${esc(problem)}</p>` : ''}
+        <p class="bot-verdict" data-verdict>${problem ? '' : verdict(s, T)}</p>
         <button class="btn btn-primary btn-block" data-act="send" ${problem ? 'disabled' : ''}>Trimite oferta</button>`;
     };
     const sheet = openSheet({
@@ -914,6 +925,9 @@ export class GameView {
           const max = el.dataset.side === 'give' ? s.players[me].cash : s.players[st.to].cash;
           st[k] = Math.max(0, Math.min(max, st[k] + Number(el.dataset.d)));
           sheet.refresh();
+        } else if (act === 'addcash') {
+          st.giveCash = Math.min(s.players[me].cash, st.giveCash + Number(el.dataset.v));
+          sheet.refresh();
         } else if (act === 'input') {
           if (el.dataset.cash) {
             const k = el.dataset.cash === 'give' ? 'giveCash' : 'getCash';
@@ -921,7 +935,10 @@ export class GameView {
             st[k] = Math.max(0, Math.min(max, Math.floor(Number(el.value) || 0)));
             const btn = sheet.body.querySelector('[data-act="send"]');
             const T = this.draftTrade(st, me);
-            if (btn) btn.disabled = !!tradeProblem(s, T);
+            const pr = tradeProblem(s, T);
+            if (btn) btn.disabled = !!pr;
+            const vd = sheet.body.querySelector('[data-verdict]');
+            if (vd) vd.innerHTML = pr ? '' : verdict(s, T);
           } else if (el.dataset.card) {
             st[el.dataset.card === 'give' ? 'giveCards' : 'getCards'] = el.checked ? 1 : 0;
             sheet.refresh();
@@ -973,7 +990,7 @@ export class GameView {
   }
 
   openGameOver() {
-    openSheet({
+    const sheet = openSheet({
       title: '🏁 Final de joc',
       cls: 'sheet-over',
       render: () => {
@@ -988,6 +1005,7 @@ export class GameView {
         return `<div class="winner" style="--pc:${esc(w ? w.color : '#888')}"><span class="pl-tok huge">${w ? esc(w.token) : '🏁'}</span>
             <b>${w ? esc(w.name) : 'Nimeni'}</b><span>${w && this.mine(s.winner) && !this.ctrl.multiHuman ? 'Ai câștigat! 🎉' : 'câștigă jocul!'}</span></div>
           <p class="hint center">${why}</p>
+          ${worthChart(s)}
           <ol class="ranks">${order.map((i, k) => `<li class="${i === s.winner ? 'win' : ''}"><span>${k + 1}.</span> ${esc(s.players[i].token)} ${esc(s.players[i].name)}
             <b>${s.players[i].out ? 'faliment' : money(netWorth(s, i))}</b></li>`).join('')}</ol>
           <div class="btn-col">${canRestart ? '<button class="btn btn-primary" data-act="again">🔁 Revanșă</button>' : '<p class="hint center">Gazda poate porni o revanșă.</p>'}
@@ -1001,6 +1019,7 @@ export class GameView {
         if (act === 'leave') { closeSheet(); this.hooks.onLeave && this.hooks.onLeave(); }
       },
     });
+    if (sheet && sheet.body) chartHover(sheet.body, () => this.state);
   }
 
   openMenu() {
@@ -1096,4 +1115,105 @@ function holdings(s, seat) {
   const ut = UTILITIES.filter(mine).length;
   if (ut) out.push(`<b>💡${ut}</b>`);
   return out.join('');
+}
+
+/* ------------------------- results: wealth chart ------------------------- */
+
+const CW = 320;
+const CH = 150;
+const PAD = { l: 34, r: 26, t: 10, b: 20 };
+
+function chartGeom(s) {
+  const H = s.hist || [];
+  const max = Math.max(1, ...H.flat());
+  // A round number above the top value for the single gridline label.
+  const mag = 10 ** Math.floor(Math.log10(max));
+  const top = Math.ceil(max / mag) * mag;
+  const x = (k) => PAD.l + (H.length < 2 ? 0 : (k * (CW - PAD.l - PAD.r)) / (H.length - 1));
+  const y = (v) => CH - PAD.b - (v / top) * (CH - PAD.t - PAD.b);
+  // Sample k covers this round (samples thin out on long games).
+  const roundAt = (k) => (k === H.length - 1 ? s.round : 1 + k * (s.histStep || 1));
+  return { H, top, x, y, roundAt };
+}
+
+const short = (v) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1).replace('.0', '')}k` : String(v));
+
+/** Net worth of every player over the game, one line each in their colour. */
+function worthChart(s) {
+  const { H, top, x, y } = chartGeom(s);
+  if (H.length < 3) return '';
+  const n = s.players.length;
+  const lines = [];
+  for (let i = 0; i < n; i++) {
+    // An eliminated player's line stops where they went bankrupt.
+    let end = H.length - 1;
+    while (end > 0 && !H[end][i] && !H[end - 1][i]) end--;
+    const pts = H.slice(0, end + 1).map((row, k) => `${x(k).toFixed(1)},${y(row[i] || 0).toFixed(1)}`).join(' ');
+    lines.push({ i, end, pts, yEnd: y(H[end][i] || 0) });
+  }
+  // Token labels at the line ends, nudged apart so they never overlap.
+  // Bankrupt players get no token: the ranking below already says "faliment".
+  const labels = lines.filter((l) => !s.players[l.i].out).sort((a, b) => a.yEnd - b.yEnd);
+  for (let k = 1; k < labels.length; k++) {
+    const prev = labels[k - 1];
+    const cur = labels[k];
+    if (prev.end === cur.end) cur.ly = Math.max(cur.yEnd, (prev.ly ?? prev.yEnd) + 15);
+  }
+  const grid = [0, top / 2, top].map((v) => `<line class="wc-grid" x1="${PAD.l}" x2="${CW - PAD.r}" y1="${y(v)}" y2="${y(v)}"/>
+      <text class="wc-ax" x="${PAD.l - 5}" y="${y(v) + 3}" text-anchor="end">${short(v)}</text>`).join('');
+  // Draw the winner last so it sits on top.
+  const order = lines.map((l) => l.i).sort((a, b) => (a === s.winner) - (b === s.winner));
+  const L = Object.fromEntries(lines.map((l) => [l.i, l]));
+  return `<figure class="wchart">
+    <figcaption>Averea fiecărui jucător, rundă cu rundă</figcaption>
+    <svg viewBox="0 0 ${CW} ${CH}" role="img" aria-label="Grafic: averea jucătorilor pe parcursul jocului. Valorile finale sunt în clasamentul de mai jos.">
+      ${grid}
+      <text class="wc-ax" x="${PAD.l}" y="${CH - 5}">runda 1</text>
+      <text class="wc-ax" x="${CW - PAD.r}" y="${CH - 5}" text-anchor="end">runda ${s.round}</text>
+      <line class="wc-cross" y1="${PAD.t}" y2="${CH - PAD.b}" x1="0" x2="0" visibility="hidden"/>
+      ${order.map((i) => `<polyline class="wc-line${i === s.winner ? ' win' : ''}" points="${L[i].pts}" style="--pc:${esc(s.players[i].color)}"/>`).join('')}
+      ${order.filter((i) => !s.players[i].out).map((i) => {
+        const l = L[i];
+        return `<g class="wc-end" transform="translate(${x(l.end).toFixed(1)},${(l.ly ?? l.yEnd).toFixed(1)})" style="--pc:${esc(s.players[i].color)}">
+          <circle r="8"/><text y="4" text-anchor="middle">${esc(s.players[i].token)}</text></g>`;
+      }).join('')}
+      <rect class="wc-hit" x="${PAD.l}" y="0" width="${CW - PAD.l - PAD.r}" height="${CH}"/>
+    </svg>
+    <div class="wc-tip" hidden></div>
+  </figure>`;
+}
+
+/** Crosshair + tooltip: touch or hover anywhere on the chart. */
+function chartHover(root, getState) {
+  const move = (e) => {
+    const fig = e.target.closest && e.target.closest('.wchart');
+    if (!fig) return;
+    const s = getState();
+    const { H, x, roundAt } = chartGeom(s);
+    const svg = fig.querySelector('svg');
+    const r = svg.getBoundingClientRect();
+    const px = ((e.clientX - r.left) / r.width) * CW;
+    let k = 0;
+    for (let j = 1; j < H.length; j++) if (Math.abs(x(j) - px) < Math.abs(x(k) - px)) k = j;
+    const cross = fig.querySelector('.wc-cross');
+    cross.setAttribute('x1', x(k));
+    cross.setAttribute('x2', x(k));
+    cross.setAttribute('visibility', 'visible');
+    const rows = s.players.map((p, i) => ({ p, v: H[k][i] || 0 })).sort((a, b) => b.v - a.v);
+    const tip = fig.querySelector('.wc-tip');
+    tip.innerHTML = `<b>Runda ${roundAt(k)}</b>${rows.map(({ p, v }) => `<span><i style="--pc:${esc(p.color)}"></i>${esc(p.token)} ${esc(p.name)}<em>${v ? money(v) : '—'}</em></span>`).join('')}`;
+    tip.hidden = false;
+    const left = (x(k) / CW) * r.width;
+    tip.style.left = `${Math.max(0, Math.min(r.width - tip.offsetWidth, left - tip.offsetWidth / 2))}px`;
+  };
+  const leave = (e) => {
+    const fig = e.target.closest && e.target.closest('.wchart');
+    if (!fig) return;
+    fig.querySelector('.wc-tip').hidden = true;
+    const c = fig.querySelector('.wc-cross');
+    c.setAttribute('visibility', 'hidden');
+  };
+  root.addEventListener('pointermove', move);
+  root.addEventListener('pointerdown', move);
+  root.addEventListener('pointerleave', leave, true);
 }

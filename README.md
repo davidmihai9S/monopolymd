@@ -4,6 +4,8 @@ A Romanian property-trading board game for phones. You buy up Bucharest one neig
 
 - **Online with friends:** create a room and send the link or the 4-letter code. You can add bots to fill seats. If someone disconnects, the others can let a bot play their turns until they come back.
 - **On one phone:** play against bots, or pass the phone between friends. The game is saved after every move and also works offline.
+- **Bots** buy, build, trade and bid on their own. When you offer one a trade, the trade screen tells you whether it will accept, and how much more cash would change its mind.
+- **Results:** at the end, a chart shows every player's net worth round by round.
 
 It is a static site with no build step: `index.html`, `css/` and `js/`. Online play uses Firebase Realtime Database.
 
